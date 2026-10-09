@@ -1,97 +1,88 @@
 import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import {
+  createSession,
+  findUserById,
+  hashPassword,
+  sessionCookieOptions,
+  SESSION_COOKIE,
+} from "@/lib/auth";
+
+// Admin accounts are created with `npm run create-admin`, never through signup.
+const RESERVED_USERNAMES = ["psquare", "admin"];
 
 export async function POST(req: Request) {
-try {
-const body = await req.json();
-console.log("FORM DATA:", body);
+  try {
+    const body = await req.json();
 
-const STRAPI = process.env.NEXT_PUBLIC_STRAPI_URL;
+    const username = String(body.username || "").trim().toLowerCase();
+    const email = String(body.email || "").trim().toLowerCase();
+    const password = String(body.password || "");
 
-if (!STRAPI) {
-  return NextResponse.json(
-    { message: "Strapi URL not found in .env" },
-    { status: 500 }
-  );
-}
+    if (!username || !email || !password) {
+      return NextResponse.json(
+        { message: "Username, email and password are required" },
+        { status: 400 }
+      );
+    }
+    if (password.length < 6) {
+      return NextResponse.json(
+        { message: "Password must be at least 6 characters" },
+        { status: 400 }
+      );
+    }
+    if (RESERVED_USERNAMES.includes(username)) {
+      return NextResponse.json(
+        { message: "This username is not available" },
+        { status: 400 }
+      );
+    }
 
-const registerRes = await fetch(`${STRAPI}/api/auth/local/register`, {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-  },
-  body: JSON.stringify({
-    username: body.username,
-    email: body.email,
-    password: body.password,
-  }),
-});
+    const client = await db();
 
-const registerData = await registerRes.json();
-console.log("REGISTER RESPONSE:", registerData);
+    const existing = await client.execute({
+      sql: "SELECT username, email FROM users WHERE username = ? OR email = ?",
+      args: [username, email],
+    });
+    if (existing.rows.length) {
+      const taken = existing.rows[0].email === email ? "Email" : "Username";
+      return NextResponse.json(
+        { message: `${taken} is already taken` },
+        { status: 400 }
+      );
+    }
 
-if (!registerRes.ok) {
-  return NextResponse.json(
-    { message: registerData?.error?.message || "Registration failed" },
-    { status: 400 }
-  );
-}
+    const inserted = await client.execute({
+      sql: `INSERT INTO users (username, email, passwordHash, firstName, lastName,
+                               mobile, addressline, country, state, city, gst)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        username,
+        email,
+        await hashPassword(password),
+        body.firstName ?? null,
+        body.lastName ?? null,
+        body.mobile ?? null,
+        body.addressline ?? null,
+        body.country ?? null,
+        body.state ?? null,
+        body.city ?? null,
+        body.gst || null,
+      ],
+    });
 
-const jwt: string = registerData.jwt;
-const userId: number = registerData.user.id;
+    const userId = Number(inserted.lastInsertRowid);
+    const user = await findUserById(userId);
+    const token = await createSession(userId);
 
-console.log("NEW USER ID:", userId);
-
-const updateRes = await fetch(`${STRAPI}/api/users/${userId}`, {
-  method: "PUT",
-  headers: {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${jwt}`,
-  },
-  body: JSON.stringify({
-    firstName: body.firstName,
-    lastName: body.lastName,
-    country: body.country,
-    state: body.state,
-    city: body.city,
-    gst: body.gst,
-    mobile: body.mobile,            // ⭐ ADDED
-    addressline: body.addressline,  // ⭐ ADDED
-  }),
-});
-
-const updateData = await updateRes.json();
-console.log("UPDATE STATUS:", updateRes.status);
-console.log("UPDATE RESPONSE:", updateData);
-
-if (!updateRes.ok) {
-  return NextResponse.json(
-    { message: "Profile update failed", error: updateData },
-    { status: 400 }
-  );
-}
-
-const response = NextResponse.json({
-  success: true,
-  user: registerData.user,
-});
-
-response.cookies.set("token", jwt, {
-  httpOnly: true,
-  secure: false,
-  sameSite: "lax",
-  path: "/",
-  maxAge: 60 * 60 * 24 * 7,
-});
-
-return response;
-
-} catch (error) {
-console.error("REGISTER SERVER ERROR:", error);
-
-return NextResponse.json(
-  { message: "Server error during registration" },
-  { status: 500 }
-);
-
-}
+    const response = NextResponse.json({ success: true, user });
+    response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions);
+    return response;
+  } catch (error) {
+    console.error("REGISTER SERVER ERROR:", error);
+    return NextResponse.json(
+      { message: "Server error during registration" },
+      { status: 500 }
+    );
+  }
 }

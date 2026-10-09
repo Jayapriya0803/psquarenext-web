@@ -1,6 +1,7 @@
+import { createHash } from "crypto";
 import { NextResponse } from "next/server";
-
-const STRAPI_URL = process.env.NEXT_PUBLIC_STRAPI_URL!;
+import { db } from "@/lib/db";
+import { hashPassword } from "@/lib/auth";
 
 export async function POST(req: Request) {
   try {
@@ -32,38 +33,36 @@ export async function POST(req: Request) {
       );
     }
 
-    // ---- send to Strapi ----
-    const strapiRes = await fetch(`${STRAPI_URL}/api/auth/reset-password`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        code,
-        password,
-        passwordConfirmation,
-      }),
+    const client = await db();
+    const res = await client.execute({
+      sql: "SELECT id FROM users WHERE resetToken = ? AND resetExpires > ?",
+      args: [createHash("sha256").update(String(code)).digest("hex"), Date.now()],
     });
 
-    const data = await strapiRes.json();
-
-    if (!strapiRes.ok) {
+    if (!res.rows.length) {
       return NextResponse.json(
-        {
-          message:
-            data?.error?.message ||
-            "Reset link expired or invalid. Please request a new one.",
-        },
+        { message: "Reset link expired or invalid. Please request a new one." },
         { status: 400 }
       );
     }
 
-    // success
+    const userId = res.rows[0].id;
+    await client.batch(
+      [
+        {
+          sql: "UPDATE users SET passwordHash = ?, resetToken = NULL, resetExpires = NULL WHERE id = ?",
+          args: [await hashPassword(password), userId],
+        },
+        // log out everywhere after a password change
+        { sql: "DELETE FROM sessions WHERE userId = ?", args: [userId] },
+      ],
+      "write"
+    );
+
     return NextResponse.json({
       success: true,
       message: "Password reset successful. You can now login.",
     });
-
   } catch (error) {
     console.error("RESET PASSWORD API ERROR:", error);
 

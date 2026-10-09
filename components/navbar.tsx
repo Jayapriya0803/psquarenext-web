@@ -30,6 +30,7 @@ return null;
 
 /* ---------------- LOGOUT ---------------- */
 const handleLogout = () => {
+fetch("/api/logout").catch(() => {}); // end the server session (httpOnly cookie)
 localStorage.removeItem("token");
 localStorage.removeItem("user");
 localStorage.removeItem("loginTime");

@@ -1,4 +1,9 @@
+import { createHash, randomBytes } from "crypto";
 import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { mailConfigured, sendMail } from "@/lib/mailer";
+
+const RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
 
 export async function POST(req: Request) {
   try {
@@ -12,24 +17,37 @@ export async function POST(req: Request) {
       );
     }
 
-    // send request to Strapi
-    const strapiRes = await fetch(
-      `${process.env.NEXT_PUBLIC_STRAPI_URL}/api/auth/forgot-password`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ email }),
-      }
-    );
-
-    const data = await strapiRes.json();
-
-    if (!strapiRes.ok) {
+    if (process.env.NODE_ENV === "production" && !mailConfigured) {
+      console.error("FORGOT PASSWORD: SMTP_HOST/SMTP_USER/SMTP_PASS not set");
       return NextResponse.json(
-        { message: data?.error?.message || "Unable to send reset email" },
-        { status: 400 }
+        { message: "Password reset is not available right now" },
+        { status: 500 }
+      );
+    }
+
+    const client = await db();
+    const res = await client.execute({
+      sql: "SELECT id FROM users WHERE email = ?",
+      args: [email],
+    });
+
+    // Same reply whether or not the email exists, so accounts can't be probed.
+    if (res.rows.length) {
+      const code = randomBytes(32).toString("hex");
+      await client.execute({
+        sql: "UPDATE users SET resetToken = ?, resetExpires = ? WHERE id = ?",
+        args: [
+          createHash("sha256").update(code).digest("hex"),
+          Date.now() + RESET_TTL_MS,
+          res.rows[0].id,
+        ],
+      });
+
+      const appUrl = process.env.APP_URL || new URL(req.url).origin;
+      await sendMail(
+        email,
+        "Reset your P Square Enterprises password",
+        `Use this link to reset your password (valid for 1 hour):\n\n${appUrl}/reset-password?code=${code}\n\nIf you didn't ask for this, you can ignore this email.`
       );
     }
 
@@ -37,7 +55,6 @@ export async function POST(req: Request) {
       success: true,
       message: "Reset link sent to your email",
     });
-
   } catch (error) {
     console.error("FORGOT PASSWORD ERROR:", error);
     return NextResponse.json(

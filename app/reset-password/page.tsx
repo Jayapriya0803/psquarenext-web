@@ -39,7 +39,7 @@ setMessage("");
 
 try {
   const res = await fetch(
-    `${process.env.NEXT_PUBLIC_STRAPI_URL}/api/auth/reset-password`,
+    "/api/reset-password",
     {
       method: "POST",
       headers: {
@@ -56,7 +56,7 @@ try {
   const data = await res.json();
 
   if (!res.ok) {
-    setMessage(data?.error?.message || "Reset failed or link expired");
+    setMessage(data?.message || "Reset failed or link expired");
     setLoading(false);
     return;
   }

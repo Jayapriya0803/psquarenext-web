@@ -1,26 +1,21 @@
 import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
+import { ordersOf } from "@/lib/orders";
 
 export async function GET() {
   try {
+    const user = await getCurrentUser();
+    if (user?.role !== "admin") {
+      return NextResponse.json({ message: "Admins only" }, { status: 403 });
+    }
 
-    const STRAPI_URL = process.env.NEXT_PUBLIC_STRAPI_URL;
+    const client = await db();
+    const res = await client.execute(
+      "SELECT id, items, total, orderStatus, createdAt FROM orders ORDER BY id DESC"
+    );
 
-    const res = await fetch(`${STRAPI_URL}/api/orders`, {
-      cache: "no-store"
-    });
-
-    const json = await res.json();
-
-    const orders = (json.data || []).map((order: any) => ({
-      id: order.id,
-      items: order.items || [],
-      total: order.total,
-      orderStatus: order.orderStatus,
-      createdAt: order.createdAt
-    }));
-
-    return NextResponse.json(orders);
-
+    return NextResponse.json(ordersOf(res));
   } catch (error) {
     console.error(error);
 

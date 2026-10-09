@@ -1,19 +1,20 @@
 import { NextResponse } from "next/server";
+import { db, rowsOf } from "@/lib/db";
+import {
+  createSession,
+  sessionCookieOptions,
+  SESSION_COOKIE,
+  verifyPassword,
+  type User,
+} from "@/lib/auth";
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
 
-    let identifier: string = body.identifier || "";
+    // usernames and emails are stored lowercase
+    const identifier: string = (body.identifier || "").trim().toLowerCase();
     const password: string = body.password || "";
-
-    // ---- FIX 1: remove accidental spaces ----
-    identifier = identifier.trim();
-
-    // ---- FIX 2: normalize username/email ----
-    // if email -> lowercase
-    // if username -> also lowercase (Strapi usernames are case-sensitive)
-    identifier = identifier.toLowerCase();
 
     if (!identifier || !password) {
       return NextResponse.json(
@@ -22,45 +23,29 @@ export async function POST(req: Request) {
       );
     }
 
-    const res = await fetch(
-      `${process.env.NEXT_PUBLIC_STRAPI_URL}/api/auth/local`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          identifier: identifier,
-          password: password,
-        }),
-      }
-    );
+    const client = await db();
+    const res = await client.execute({
+      sql: `SELECT id, username, email, role, firstName, lastName, mobile, addressline,
+                   country, state, city, gst, passwordHash
+            FROM users WHERE username = ? OR email = ?`,
+      args: [identifier, identifier],
+    });
+    const row = rowsOf<User & { passwordHash: string }>(res)[0];
 
-    const data = await res.json();
-
-    if (!res.ok) {
+    if (!row || !(await verifyPassword(password, row.passwordHash))) {
       return NextResponse.json(
-        { message: data?.error?.message || "Invalid credentials" },
+        { message: "Invalid identifier or password" },
         { status: 400 }
       );
     }
 
-    // ⭐ send user + jwt to frontend
-    const response = NextResponse.json({
-      success: true,
-      jwt: data.jwt,
-      user: data.user,
-    });
+    const { passwordHash: _, ...user } = row;
+    const token = await createSession(user.id);
 
-    // (UNCHANGED — your session settings kept exactly)
-    response.cookies.set("token", data.jwt, {
-      httpOnly: true,
-      secure: false,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 7,
-    });
-
+    // The session itself lives in the httpOnly cookie; `jwt` only tells the
+    // navbar (which checks localStorage) that someone is logged in.
+    const response = NextResponse.json({ success: true, jwt: "session", user });
+    response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions);
     return response;
   } catch (error) {
     console.error("LOGIN ERROR:", error);

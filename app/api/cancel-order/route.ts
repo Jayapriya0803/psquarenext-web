@@ -1,9 +1,15 @@
 import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const { orderId } = body;
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Login required" }, { status: 401 });
+    }
+
+    const { orderId } = await req.json();
 
     if (!orderId) {
       return NextResponse.json(
@@ -12,31 +18,22 @@ export async function POST(req: Request) {
       );
     }
 
-    const STRAPI_URL = process.env.NEXT_PUBLIC_STRAPI_URL;
+    // Customers can only cancel their own pending orders.
+    const client = await db();
+    const res = await client.execute({
+      sql: `UPDATE orders SET orderStatus = 'cancelled'
+            WHERE id = ? AND userId = ? AND orderStatus = 'pending'`,
+      args: [orderId, user.id],
+    });
 
-    if (!STRAPI_URL) {
+    if (!res.rowsAffected) {
       return NextResponse.json(
-        { error: "Strapi URL not configured" },
-        { status: 500 }
+        { error: "Order not found or can no longer be cancelled" },
+        { status: 404 }
       );
     }
 
-    // update order status in Strapi
-    const strapiRes = await fetch(`${STRAPI_URL}/api/orders/${orderId}`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        data: {
-          orderStatus: "cancelled",
-        },
-      }),
-    });
-
-    const data = await strapiRes.json();
-
-    return NextResponse.json({ success: true, data });
+    return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Cancel order error:", error);
     return NextResponse.json(

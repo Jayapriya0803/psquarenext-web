@@ -20,8 +20,6 @@ export default function ContactPage() {
   const [status, setStatus] = useState("");
   const [showPopup, setShowPopup] = useState(false);
 
-  const STRAPI = process.env.NEXT_PUBLIC_STRAPI_URL!;
-
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
   ) => {
@@ -33,12 +31,12 @@ export default function ContactPage() {
     setStatus("Sending...");
 
     try {
-      const res = await fetch(`${STRAPI}/api/contactuses`, {
+      const res = await fetch("/api/contact", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ data: formData }),
+        body: JSON.stringify(formData),
       });
 
       if (!res.ok) throw new Error("Failed");

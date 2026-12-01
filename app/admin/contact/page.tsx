@@ -4,15 +4,13 @@ import { useEffect, useState } from "react";
 
 export default function ContactPage() {
 
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState<any[]>([]);
 
   useEffect(() => {
 
-    const STRAPI_URL = process.env.NEXT_PUBLIC_STRAPI_URL;
-
-    fetch(`${STRAPI_URL}/api/contactuses`)
-      .then(res => res.json())
-      .then(data => setMessages(data.data));
+    fetch("/api/admin-contacts")
+      .then(res => (res.ok ? res.json() : []))
+      .then(data => setMessages(Array.isArray(data) ? data : []));
 
   }, []);
 
@@ -32,6 +30,7 @@ export default function ContactPage() {
           <p><b>Company:</b> {m.companyname}</p>
           <p><b>Mobile:</b> {m.mobileno}</p>
           <p><b>Message:</b> {m.message}</p>
+          <p className="text-sm text-gray-500">{new Date(m.createdAt).toLocaleString()}</p>
 
         </div>
 

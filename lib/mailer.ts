@@ -17,7 +17,8 @@ export async function sendMail(to: string, subject: string, text: string) {
     host: process.env.SMTP_HOST,
     port,
     secure: port === 465,
-    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+    // Gmail shows App Passwords as "abcd efgh ijkl mnop"; the spaces aren't part of it.
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS?.replace(/\s+/g, "") },
   });
 
   await transporter.sendMail({
